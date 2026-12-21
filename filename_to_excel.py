@@ -341,11 +341,17 @@ class App:
         self.root.geometry("1200x800")
         self.root.minsize(1060, 680)
         self.root.configure(bg=C_BG)
-        # 应用图标
+        # 应用图标（Windows 用 ico，macOS/Linux 用 png）
         try:
-            ico = resource_path("app.ico")
-            if os.path.exists(ico):
-                self.root.iconbitmap(ico)
+            if sys.platform == "win32":
+                ico = resource_path("app.ico")
+                if os.path.exists(ico):
+                    self.root.iconbitmap(ico)
+            else:
+                png = resource_path("app.png")
+                if os.path.exists(png):
+                    self._app_icon = tk.PhotoImage(file=png)
+                    self.root.iconphoto(True, self._app_icon)
         except Exception:
             pass
 
