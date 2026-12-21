@@ -1,0 +1,50 @@
+name: Build macOS App
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-mac:
+    runs-on: macos-14   # Apple Silicon (arm64) runner
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install pyinstaller openpyxl xlrd pypinyin opencc-python-reimplemented pillow tkinterdnd2
+
+      - name: Build macOS app (arm64)
+        run: |
+          python3 -m PyInstaller --noconfirm --clean --windowed \
+            --name "文件名提取Excel工具" \
+            --icon app.icns \
+            --add-data "app.png:." \
+            --add-data "app.ico:." \
+            filename_to_excel.py
+
+      - name: Zip app bundle
+        run: |
+          cd dist
+          zip -qry "文件名提取Excel工具-macOS-arm64.zip" "文件名提取Excel工具.app"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64-app
+          path: dist/文件名提取Excel工具-macOS-arm64.zip
+
+      - name: Attach to Release v1.0.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v1.0.0 "dist/文件名提取Excel工具-macOS-arm64.zip" --clobber
