@@ -261,9 +261,10 @@ def read_values(path):
 
 def compare_values(path_a, path_b, mode="whole"):
     """
-    对比两个文件。返回 [(行号, 值, 在A, 在B, 状态), ...] 已排序。
-    mode='whole'：整个表格按内容集合对比（行号=0）
-    mode='row'  ：按行号逐行对比（行号从1开始）
+    对比两个文件，统一返回 [(行号, A显示内容, B显示内容, 状态), ...]。
+    状态：相同 / 不相同 / 仅表A / 仅表B
+    - mode='whole'：整个表格按内容集合对比，跨行
+    - mode='row'  ：按行号逐行对齐，同一行内容不同则并排显示、状态"不相同"
     """
     rows_a = read_rows(path_a)
     rows_b = read_rows(path_b)
@@ -271,21 +272,28 @@ def compare_values(path_a, path_b, mode="whole"):
     if mode == "row":
         maxr = max(len(rows_a), len(rows_b))
         for i in range(maxr):
-            sa = set(rows_a[i]) if i < len(rows_a) else set()
-            sb = set(rows_b[i]) if i < len(rows_b) else set()
-            for v in sa | sb:
-                ina, inb = v in sa, v in sb
-                status = "相同" if ina and inb else ("仅表A" if ina else "仅表B")
-                result.append((i + 1, v, ina, inb, status))
-        result.sort(key=lambda r: (r[0], smart_sort_key(r[1])))
+            ra = rows_a[i] if i < len(rows_a) else []
+            rb = rows_b[i] if i < len(rows_b) else []
+            sa, sb = set(ra), set(rb)
+            text_a = "  ".join(ra)
+            text_b = "  ".join(rb)
+            if sa == sb:
+                status = "相同"
+            elif not ra:
+                status = "仅表B"
+            elif not rb:
+                status = "仅表A"
+            else:
+                status = "不相同"   # 两边都有内容但不一样
+            result.append((i + 1, text_a, text_b, status))
     else:
         va = set(v for row in rows_a for v in row)
         vb = set(v for row in rows_b for v in row)
         for v in va | vb:
             ina, inb = v in va, v in vb
             status = "相同" if ina and inb else ("仅表A" if ina else "仅表B")
-            result.append((0, v, ina, inb, status))
-        result.sort(key=lambda r: smart_sort_key(r[1]))
+            result.append((0, v if ina else "", v if inb else "", status))
+        result.sort(key=lambda r: smart_sort_key(r[1] or r[2]))
     return result
 
 
@@ -796,7 +804,7 @@ class App:
         try:
             self.cmp_rows = compare_values(a, b, mode=self.cmp_mode.get())
             self.refresh_compare_tree()
-            same = sum(1 for r in self.cmp_rows if r[4] == "相同")
+            same = sum(1 for r in self.cmp_rows if r[3] == "相同")
             mode_txt = "整个表格" if self.cmp_mode.get() == "whole" else "按行"
             self._set_status(f"{mode_txt}对比完成：共 {len(self.cmp_rows)} 项，相同 {same}，不同 {len(self.cmp_rows)-same}")
         except Exception as e:
@@ -810,20 +818,14 @@ class App:
         self._update_filter_buttons()
         rows = list(self.cmp_rows)
         whole = self.cmp_mode.get() == "whole"
-        if self.cmp_order.get() == "降序":
-            if whole:
-                rows.sort(key=lambda r: smart_sort_key(r[1]), reverse=True)
-            else:
-                # 按行模式：行号始终数字升序，行内内容按降序
-                rows.sort(key=lambda r: (r[0], smart_sort_key(r[1])), reverse=False)
-                # 先按行号分组，组内内容降序
-                from itertools import groupby
-                grouped = []
-                for rn, grp in groupby(rows, key=lambda r: r[0]):
-                    grouped.extend(sorted(grp, key=lambda r: smart_sort_key(r[1]), reverse=True))
-                rows = grouped
+        if whole:
+            rows.sort(key=lambda r: smart_sort_key(r[1] or r[2]),
+                      reverse=(self.cmp_order.get() == "降序"))
+        else:
+            # 按行模式永远按行号数字升序
+            rows.sort(key=lambda r: r[0])
         shown = 0
-        for rowno, v, ina, inb, status in rows:
+        for rowno, text_a, text_b, status in rows:
             if f == "只看相同" and status != "相同":
                 continue
             if f == "只看不同" and status == "相同":
@@ -834,13 +836,11 @@ class App:
                 continue
             tag = "same" if status == "相同" else "diff"
             shown += 1
-            # 整个表格模式：行号按显示顺序编号 1、2、3…；按行模式：用原始行号
             display_no = shown if whole else rowno
             self.cmp_tree.insert("", tk.END,
-                                 values=(display_no, v if ina else "",
-                                         v if inb else "", status),
+                                 values=(display_no, text_a, text_b, status),
                                  tags=(tag,))
-        same = sum(1 for r in self.cmp_rows if r[4] == "相同")
+        same = sum(1 for r in self.cmp_rows if r[3] == "相同")
         diff = len(self.cmp_rows) - same
         self.cmp_stat.config(text=f"显示 {shown} / {len(self.cmp_rows)}  ·  相同 {same}  ·  不同 {diff}")
 
@@ -865,17 +865,13 @@ class App:
             f = self.cmp_filter.get()
             rows = list(self.cmp_rows)
             whole = self.cmp_mode.get() == "whole"
-            if self.cmp_order.get() == "降序":
-                if whole:
-                    rows.sort(key=lambda r: smart_sort_key(r[1]), reverse=True)
-                else:
-                    from itertools import groupby
-                    grouped = []
-                    for rn, grp in groupby(sorted(rows, key=lambda r: r[0]), key=lambda r: r[0]):
-                        grouped.extend(sorted(grp, key=lambda r: smart_sort_key(r[1]), reverse=True))
-                    rows = grouped
+            if whole:
+                rows.sort(key=lambda r: smart_sort_key(r[1] or r[2]),
+                          reverse=(self.cmp_order.get() == "降序"))
+            else:
+                rows.sort(key=lambda r: r[0])
             shown = 0
-            for rowno, v, ina, inb, status in rows:
+            for rowno, text_a, text_b, status in rows:
                 if f == "只看相同" and status != "相同":
                     continue
                 if f == "只看不同" and status == "相同":
@@ -886,7 +882,7 @@ class App:
                     continue
                 shown += 1
                 display_no = shown if whole else rowno
-                ws.append([display_no, v if ina else "", v if inb else "", status])
+                ws.append([display_no, text_a, text_b, status])
                 if status != "相同":
                     for c in ws[ws.max_row]:
                         c.fill = PatternFill("solid", fgColor="FCE8E6")
